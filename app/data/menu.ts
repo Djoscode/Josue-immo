@@ -11,6 +11,41 @@ export type MenuDish = {
   popular?: boolean;
 };
 
+export type MenuCategoryRow = {
+  id: string;
+  name: string;
+  sort_order: number;
+};
+
+export type MenuDishRow = {
+  id: string;
+  name: string;
+  description: string;
+  price: number;
+  category_id: string | null;
+  image_url: string | null;
+  available: boolean;
+  popular: boolean;
+};
+
+export function mapMenuCategory(row: MenuCategoryRow): MenuCategory {
+  return { id: row.id, name: row.name, sortOrder: row.sort_order };
+}
+
+export function mapMenuDish(row: MenuDishRow): MenuDish {
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    price: row.price,
+    categoryId: row.category_id ?? "",
+    image: row.image_url,
+    imageAlt: row.name,
+    available: row.available,
+    popular: row.popular,
+  };
+}
+
 export const demoCategories: MenuCategory[] = [
   { id: "entrees", name: "Entrées", sortOrder: 1 },
   { id: "senegalais", name: "Plats togolais", sortOrder: 2 },

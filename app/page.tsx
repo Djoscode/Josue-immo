@@ -1,9 +1,10 @@
 import Image from "next/image";
 import Link from "next/link";
 import { Menu } from "lucide-react";
-import { demoCategories, demoDishes } from "@/app/data/menu";
+import { demoCategories, demoDishes, mapMenuCategory, mapMenuDish } from "@/app/data/menu";
 import RestaurantMark from "@/app/components/RestaurantMark";
 import HomepageSlider from "@/app/components/HomepageSlider";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 const popularDishes = ["10", "11", "3"]
   .map((id) => demoDishes.find((dish) => dish.id === id))
@@ -11,7 +12,44 @@ const popularDishes = ["10", "11", "3"]
 
 const featuredCategories = ["entrees", "grillades", "poissons", "burgers", "pizzas", "boissons", "desserts"];
 
-export default function Home() {
+async function loadHomepageData() {
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) {
+    return { categories: demoCategories, dishes: demoDishes, settings: null, error: false, isDemo: true };
+  }
+
+  const [categoryResult, dishResult, settingsResult] = await Promise.all([
+    supabase.from("categories").select("id,name,sort_order").order("sort_order"),
+    supabase.from("dishes").select("id,name,description,price,category_id,image_url,available,popular").order("sort_order"),
+    supabase.from("restaurant_settings").select("name,slogan,description,phone,address,opening_hours").eq("id", 1).maybeSingle(),
+  ]);
+  const error = categoryResult.error ?? dishResult.error ?? settingsResult.error;
+  if (error) {
+    console.error("Impossible de charger le contenu public de MONICA RESTO:", error.message);
+    return { categories: [], dishes: [], settings: null, error: true, isDemo: false };
+  }
+
+  return {
+    categories: (categoryResult.data ?? []).map(mapMenuCategory),
+    dishes: (dishResult.data ?? []).map(mapMenuDish),
+    settings: settingsResult.data,
+    error: false,
+    isDemo: false,
+  };
+}
+
+export default async function Home() {
+  const homepageData = await loadHomepageData();
+  const popularDatabaseDishes = homepageData.dishes.filter((dish) => dish.popular).slice(0, 3);
+  const featuredDishes = homepageData.isDemo
+    ? popularDishes
+    : popularDatabaseDishes.length ? popularDatabaseDishes : homepageData.dishes.slice(0, 3);
+  const categoriesForHome = homepageData.isDemo
+    ? homepageData.categories.filter((category) => featuredCategories.includes(category.id))
+    : homepageData.categories.slice(0, 7);
+  const restaurantName = homepageData.settings?.name || "MONICA RESTO";
+  const restaurantSlogan = homepageData.settings?.slogan || "Le goût du plaisir";
+
   return (
     <div className="site-shell">
       <header className="topbar">
@@ -38,17 +76,26 @@ export default function Home() {
       </header>
 
       <main>
-        <section className="hero">
-          <div className="hero-content">
+        {homepageData.error && (
+          <p className="homepage-data-error" role="alert">Les informations du menu ne sont pas disponibles actuellement. Veuillez réessayer plus tard.</p>
+        )}
+        <section className="homepage-slider-section">
+          <HomepageSlider />
+        </section>
+
+        <section className="homepage-intro">
+          <div className="homepage-intro-copy">
             <p className="hero-kicker">Cuisine généreuse, plaisir partagé</p>
-            <h1>Le goût des<br />bonnes <em>choses.</em></h1>
-            <p className="hero-lead">Des recettes pleines de saveurs, des assiettes généreuses et le plaisir de se retrouver chez MONICA RESTO.</p>
+            <h1>Le goût des bonnes <em>choses.</em></h1>
+            <p className="hero-lead">
+              {homepageData.settings?.description || "Des recettes pleines de saveurs, des assiettes généreuses et le plaisir de se retrouver chez MONICA RESTO."}
+            </p>
             <div className="hero-actions">
               <Link href="/menu" className="primary-button">Explorer le menu</Link>
               <Link href="/#specialites" className="hero-secondary">Nos spécialités</Link>
             </div>
+            {homepageData.isDemo && <p className="homepage-demo-note">Carte et prix de démonstration, à confirmer.</p>}
           </div>
-          <HomepageSlider />
         </section>
 
         <section className="popular-section" id="specialites">
@@ -57,9 +104,9 @@ export default function Home() {
             <Link href="/menu" className="text-link">Voir le menu</Link>
           </div>
           <div className="dish-grid">
-            {popularDishes.map((dish) => (
+            {featuredDishes.map((dish) => (
               <article className="dish-feature" key={dish.id}>
-                <Link href={`/menu?category=${dish.categoryId}`} className="dish-feature-link" aria-label={`Découvrir ${dish.name}`}>
+                <Link href={dish.categoryId ? `/menu?category=${encodeURIComponent(dish.categoryId)}` : "/menu"} className="dish-feature-link" aria-label={`Découvrir ${dish.name}`}>
                   <div className="dish-feature-image">
                     {dish.image && <Image src={dish.image} alt={dish.imageAlt ?? dish.name} fill sizes="(max-width: 700px) 100vw, (max-width: 1050px) 50vw, 33vw" />}
                   </div>
@@ -94,11 +141,9 @@ export default function Home() {
             <Link href="/menu" className="primary-button">Découvrir le menu</Link>
           </div>
           <div className="category-list">
-            {featuredCategories.map((categoryId) => {
-              const category = demoCategories.find((item) => item.id === categoryId);
-              if (!category) return null;
+            {categoriesForHome.map((category) => {
               return (
-                <Link href={`/menu?category=${category.id}`} className="category-link" key={category.id}>
+                <Link href={`/menu?category=${encodeURIComponent(category.id)}`} className="category-link" key={category.id}>
                   <span>{category.name}</span>
                 </Link>
               );
@@ -107,16 +152,16 @@ export default function Home() {
         </section>
 
         <section className="contact-strip" aria-label="Coordonnées du restaurant">
-          <div><span><small>Adresse</small><strong>À compléter</strong></span></div>
-          <div><span><small>Horaires</small><strong>À compléter</strong></span></div>
-          <div><span><small>Téléphone</small><strong>À compléter</strong></span></div>
+          <div><span><small>Adresse</small><strong>{homepageData.settings?.address || "À compléter"}</strong></span></div>
+          <div><span><small>Horaires</small><strong>{homepageData.settings?.opening_hours || "À compléter"}</strong></span></div>
+          <div><span><small>Téléphone</small><strong>{homepageData.settings?.phone || "À compléter"}</strong></span></div>
         </section>
       </main>
 
       <footer className="site-footer">
-        <Link href="/" className="footer-brand">MONICA <span>RESTO</span></Link>
-        <p>Le goût du plaisir.</p>
-        <span className="footer-meta">© {new Date().getFullYear()} MONICA RESTO</span>
+        <Link href="/" className="footer-brand">{restaurantName}</Link>
+        <p>{restaurantSlogan}</p>
+        <span className="footer-meta">© {new Date().getFullYear()} {restaurantName}</span>
       </footer>
     </div>
   );

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { ArrowLeft, Download, Printer } from "lucide-react";
 import { QRCodeSVG } from "qrcode.react";
 
@@ -19,20 +19,37 @@ function getServerOrigin() {
 
 export default function QrCodesPage() {
   const origin = useSyncExternalStore(subscribeToOrigin, getBrowserOrigin, getServerOrigin);
+  const [downloadMessage, setDownloadMessage] = useState("");
 
   function downloadSvg() {
     const svg = document.querySelector<SVGElement>("[data-menu-qr] svg");
-    if (!svg) return;
-    const source = new XMLSerializer().serializeToString(svg);
-    const blob = new Blob([source], { type: "image/svg+xml;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = "MONICA-RESTO-Menu.svg";
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    if (!svg) {
+      setDownloadMessage("Le QR code n’est pas encore prêt. Réessayez dans un instant.");
+      return;
+    }
+
+    let url: string | null = null;
+    try {
+      const svgCopy = svg.cloneNode(true) as SVGElement;
+      svgCopy.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+      const source = new XMLSerializer().serializeToString(svgCopy);
+      const blob = new Blob([source], { type: "image/svg+xml;charset=utf-8" });
+      url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = "MONICA-RESTO-Menu.svg";
+      anchor.style.display = "none";
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      setDownloadMessage("Téléchargement de l’image du QR code lancé.");
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : "Erreur inconnue";
+      setDownloadMessage(`Téléchargement impossible : ${reason}`);
+    } finally {
+      const objectUrl = url;
+      if (objectUrl) window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+    }
   }
 
   return (
@@ -60,6 +77,7 @@ export default function QrCodesPage() {
           <button type="button" className="qr-download" onClick={downloadSvg} disabled={!origin} aria-label="Télécharger le QR code du menu">
             <Download size={14} /> Télécharger le QR code
           </button>
+          {downloadMessage && <p className="qr-download-status" role="status">{downloadMessage}</p>}
         </article>
       </main>
     </div>

@@ -284,7 +284,7 @@ export default function SiteMediaManager() {
   }
 
   return (
-    <section className="admin-section site-media-manager" id="parametres">
+    <section className="admin-section site-media-manager" id="medias">
       <div className="admin-section-heading">
         <div><p>Identité du site</p><h2>Logo et photos d’accueil</h2></div>
       </div>
