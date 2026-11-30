@@ -33,4 +33,8 @@ npm run build
 
 Pour déployer, importez le dépôt GitHub `Djoscode/monica-resto` dans Vercel, puis ajoutez les deux variables Supabase ci-dessus dans les paramètres du projet Vercel avant le déploiement.
 
-L'interface d'administration se trouve sur `/admin/login`. L'accès au tableau de bord est réservé aux utilisateurs autorisés dans Supabase.
+Appliquez aussi toutes les migrations Supabase dans l'ordre. Si aucun plat n'a encore été ajouté dans la base, le site affiche la carte de démonstration (prix à confirmer) jusqu'à l'ajout du vrai menu dans l'administration. Si la page du menu indique qu'elle ne peut pas charger les données, vérifiez les variables Vercel et les migrations, puis redéployez après toute modification des variables.
+
+L'interface d'administration se trouve sur `/admin/login`. L'accès au tableau de bord est réservé aux utilisateurs autorisés dans Supabase; aucun mot de passe par défaut n'est configuré. Si vous avez oublié le mot de passe, utilisez « Mot de passe oublié ? » sur la page de connexion. Configurez l'URL de votre site Vercel dans les URL de redirection autorisées de Supabase Authentication pour recevoir le lien de réinitialisation.
+
+Les coordonnées, le nom, le slogan et les liens sociaux qui composent le pied de page se modifient dans « Paramètres du restaurant » du tableau de bord. Les icônes Instagram, Facebook et WhatsApp s'affichent dès qu'un lien correspondant est renseigné.

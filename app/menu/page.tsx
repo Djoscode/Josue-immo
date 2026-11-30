@@ -5,12 +5,29 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import Image from "next/image";
-import { ArrowLeft, Search, X } from "lucide-react";
+import { ArrowLeft, Plus, Search, X } from "lucide-react";
 import { demoCategories, demoDishes, mapMenuCategory, mapMenuDish, MenuCategory, MenuDish } from "@/app/data/menu";
 import RestaurantMark from "@/app/components/RestaurantMark";
+import SiteFooter from "@/app/components/SiteFooter";
+import CartLink from "@/app/components/CartLink";
+import { useCart } from "@/app/components/CartProvider";
+import type { CartAddon } from "@/app/components/CartProvider";
+import FavoriteButton from "@/app/components/FavoriteButton";
 import { supabase } from "@/lib/supabase/client";
 
+type RestaurantSettings = {
+  name: string | null;
+  slogan: string | null;
+  address: string | null;
+  phone: string | null;
+  opening_hours: string | null;
+  social_links: unknown;
+};
+
+type DishAddonOption = CartAddon & { available: boolean };
+
 function MenuContent() {
+  const { addItem } = useCart();
   const [query, setQuery] = useState("");
   const [selectedDish, setSelectedDish] = useState<MenuDish | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -19,6 +36,12 @@ function MenuContent() {
   const requestedCategory = searchParams.get("category");
   const [categories, setCategories] = useState<MenuCategory[]>(supabase ? [] : demoCategories);
   const [dishes, setDishes] = useState<MenuDish[]>(supabase ? [] : demoDishes);
+  const [isDemoMenu, setIsDemoMenu] = useState(!supabase);
+  const [restaurantSettings, setRestaurantSettings] = useState<RestaurantSettings | null>(null);
+  const [dishAddons, setDishAddons] = useState<DishAddonOption[]>([]);
+  const [selectedAddonIds, setSelectedAddonIds] = useState<string[]>([]);
+  const [addonsLoading, setAddonsLoading] = useState(false);
+  const [addonsError, setAddonsError] = useState("");
   const [isLoading, setIsLoading] = useState(Boolean(supabase));
   const [loadError, setLoadError] = useState("");
   const table = searchParams.get("table");
@@ -29,12 +52,13 @@ function MenuContent() {
 
     let active = true;
     async function loadMenu(menuClient: NonNullable<typeof supabase>) {
-      const [categoryResult, dishResult] = await Promise.all([
+      const [categoryResult, dishResult, settingsResult] = await Promise.all([
         menuClient.from("categories").select("id,name,sort_order").order("sort_order"),
-        menuClient.from("dishes").select("id,name,description,price,category_id,image_url,available,popular").order("sort_order"),
+        menuClient.from("dishes").select("id,name,description,price,category_id,image_url,available,popular,stock_quantity").order("sort_order"),
+        menuClient.from("restaurant_settings").select("name,slogan,address,phone,opening_hours,social_links").eq("id", 1).maybeSingle(),
       ]);
       if (!active) return;
-      const error = categoryResult.error ?? dishResult.error;
+      const error = categoryResult.error ?? dishResult.error ?? settingsResult.error;
       if (error) {
         console.error("Impossible de charger le menu MONICA RESTO:", error.message);
         setLoadError(error.message);
@@ -44,8 +68,17 @@ function MenuContent() {
         return;
       }
 
-      setCategories((categoryResult.data ?? []).map(mapMenuCategory));
-      setDishes((dishResult.data ?? []).map(mapMenuDish));
+      const databaseDishes = (dishResult.data ?? []).map(mapMenuDish);
+      if (databaseDishes.length === 0) {
+        setCategories(demoCategories);
+        setDishes(demoDishes);
+        setIsDemoMenu(true);
+      } else {
+        setCategories((categoryResult.data ?? []).map(mapMenuCategory));
+        setDishes(databaseDishes);
+        setIsDemoMenu(false);
+      }
+      setRestaurantSettings(settingsResult.data);
       setIsLoading(false);
     }
 
@@ -66,6 +99,16 @@ function MenuContent() {
   }), [dishes, query, activeCategory]);
   const firstImageDishId = filtered.find((dish) => dish.image)?.id;
   const menuHeroDish = dishes.find((dish) => dish.popular && dish.image) ?? dishes.find((dish) => dish.image);
+  const selectedAddons = dishAddons.filter((addon) => selectedAddonIds.includes(addon.id));
+  const selectedAddonsPrice = selectedAddons.reduce((sum, addon) => sum + addon.priceExtra, 0);
+
+  function openDish(dish: MenuDish) {
+    setSelectedDish(dish);
+    setDishAddons([]);
+    setSelectedAddonIds([]);
+    setAddonsError("");
+    setAddonsLoading(Boolean(supabase && !isDemoMenu));
+  }
 
   function selectCategory(nextCategory: string) {
     const params = new URLSearchParams(searchParams.toString());
@@ -82,6 +125,38 @@ function MenuContent() {
     if (!selectedDish && dialog.open) dialog.close();
   }, [selectedDish]);
 
+  useEffect(() => {
+    const client = supabase;
+    if (!client || !selectedDish || isDemoMenu) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void client
+        .from("dish_addons")
+        .select("id,name,price_extra,available")
+        .eq("dish_id", selectedDish.id)
+        .eq("available", true)
+        .order("price_extra")
+        .then(({ data, error }) => {
+          if (!active) return;
+          if (error) {
+            setAddonsError(`Les suppléments n’ont pas pu être chargés : ${error.message}`);
+          } else {
+            setDishAddons((data ?? []).map((addon) => ({
+              id: addon.id,
+              name: addon.name,
+              priceExtra: addon.price_extra,
+              available: addon.available,
+            })));
+          }
+          setAddonsLoading(false);
+        });
+    }, 0);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [selectedDish, isDemoMenu]);
+
   return (
     <div className="menu-page">
       <header className="menu-header">
@@ -93,8 +168,12 @@ function MenuContent() {
           <Link href="/#specialites">Spécialités</Link>
           <Link href="/#cuisine">Notre expérience</Link>
           <Link href="/menu" aria-current="page">Le menu</Link>
+          <Link href="/account">Mon compte</Link>
         </nav>
-        <Link href="/" className="back-link"><ArrowLeft size={16} /> Accueil</Link>
+        <div className="menu-header-actions">
+          <Link href="/" className="back-link"><ArrowLeft size={16} /> Accueil</Link>
+          <CartLink />
+        </div>
       </header>
 
       <main>
@@ -105,7 +184,7 @@ function MenuContent() {
             <p className="sr-only">Des plats généreux et des saveurs à partager, préparés pour le plaisir de se retrouver.</p>
             {table && /^T([0-9]{2})$/.test(table) && <p className="table-indicator">Table {table}</p>}
             <span className="menu-hero-note">
-              {isLoading ? "Chargement de la carte..." : supabase ? "Carte du restaurant" : "Carte de démonstration. Prix à confirmer."}
+              {isLoading ? "Chargement de la carte..." : isDemoMenu ? "Carte de démonstration — prix à confirmer." : "Carte du restaurant"}
             </span>
           </div>
           <div className="menu-hero-visual">
@@ -114,6 +193,7 @@ function MenuContent() {
               alt={menuHeroDish?.imageAlt ?? "Poulet braisé accompagné de riz"}
               fill
               priority
+              unoptimized={Boolean(menuHeroDish?.image?.startsWith("http"))}
               sizes="(max-width: 720px) 80vw, 40vw"
             />
           </div>
@@ -137,10 +217,10 @@ function MenuContent() {
         <section className="menu-grid" aria-live="polite">
           {filtered.map((dish) => (
             <article className="menu-card" key={dish.id}>
-              <button type="button" className="menu-card-trigger" aria-label={`Voir les détails de ${dish.name}`} onClick={() => setSelectedDish(dish)}>
+              <button type="button" className="menu-card-trigger" aria-label={`Voir les détails de ${dish.name}`} onClick={() => openDish(dish)}>
                 <div className="menu-card-image">
                   {dish.image ? (
-                    <Image src={dish.image} alt={dish.imageAlt ?? dish.name} fill sizes="(max-width: 640px) 100vw, (max-width: 900px) 50vw, 33vw" loading={dish.id === firstImageDishId ? "eager" : "lazy"} />
+                    <Image src={dish.image} alt={dish.imageAlt ?? dish.name} fill sizes="(max-width: 640px) 100vw, (max-width: 900px) 50vw, 33vw" loading={dish.id === firstImageDishId ? "eager" : "lazy"} unoptimized={dish.image.startsWith("http")} />
                   ) : (
                     <div className="missing-photo"><span>Photo du produit<br />à fournir</span></div>
                   )}
@@ -155,6 +235,11 @@ function MenuContent() {
                   <strong>{dish.price > 0 ? <>{dish.price.toLocaleString("fr-FR")} <small>FCFA</small></> : "Prix à confirmer"}</strong>
                 </div>
               </button>
+              {!isDemoMenu && dish.available && dish.price > 0 && (
+                <button type="button" className="menu-add-button" onClick={() => addItem(dish)}>
+                  <Plus size={16} /> Ajouter au panier
+                </button>
+              )}
             </article>
           ))}
         </section>
@@ -176,28 +261,57 @@ function MenuContent() {
             <div className="menu-detail-layout">
               <div className="menu-detail-image">
                 {selectedDish.image
-                  ? <Image src={selectedDish.image} alt={selectedDish.imageAlt ?? selectedDish.name} fill sizes="(max-width: 680px) 100vw, 45vw" />
+                  ? <Image src={selectedDish.image} alt={selectedDish.imageAlt ?? selectedDish.name} fill sizes="(max-width: 680px) 100vw, 45vw" unoptimized={selectedDish.image.startsWith("http")} />
                   : <div className="missing-photo"><span>Photo du produit<br />à fournir</span></div>}
               </div>
               <div className="menu-detail-copy">
                 <button type="button" className="menu-detail-close" aria-label="Fermer les détails" onClick={() => setSelectedDish(null)}><X size={19} /></button>
                 <p>{categories.find((item) => item.id === selectedDish.categoryId)?.name ?? "Autres"}</p>
                 <h2 id="menu-detail-title">{selectedDish.name}</h2>
+                {!isDemoMenu && <FavoriteButton dishId={selectedDish.id} />}
                 <span className={`availability ${selectedDish.available ? "is-available" : "is-unavailable"}`}>
                   {selectedDish.available ? "Disponible" : "Indisponible"}
                 </span>
                 <p className="menu-detail-description">{selectedDish.description}</p>
-                <strong>{selectedDish.price > 0 ? <>{selectedDish.price.toLocaleString("fr-FR")} <small>FCFA</small></> : "Prix à confirmer"}</strong>
+                <strong>{selectedDish.price > 0 ? <>{(selectedDish.price + selectedAddonsPrice).toLocaleString("fr-FR")} <small>FCFA</small></> : "Prix à confirmer"}</strong>
+                {addonsLoading && <p className="checkout-note" role="status">Chargement des suppléments...</p>}
+                {addonsError && <p className="admin-form-error" role="alert">{addonsError}</p>}
+                {dishAddons.length > 0 && (
+                  <fieldset className="dish-addon-options">
+                    <legend>Personnalisez votre plat</legend>
+                    {dishAddons.map((addon) => (
+                      <label key={addon.id}>
+                        <input
+                          type="checkbox"
+                          checked={selectedAddonIds.includes(addon.id)}
+                          onChange={(event) => setSelectedAddonIds((current) => event.target.checked
+                            ? [...current, addon.id]
+                            : current.filter((id) => id !== addon.id))}
+                        />
+                        <span>{addon.name}</span>
+                        <strong>+{addon.priceExtra.toLocaleString("fr-FR")} FCFA</strong>
+                      </label>
+                    ))}
+                  </fieldset>
+                )}
+                {!isDemoMenu && selectedDish.available && selectedDish.price > 0 && (
+                  <button type="button" className="menu-add-button" disabled={addonsLoading || Boolean(addonsError)} onClick={() => { addItem(selectedDish, selectedAddons); setSelectedDish(null); }}>
+                    <Plus size={16} /> Ajouter au panier · {(selectedDish.price + selectedAddonsPrice).toLocaleString("fr-FR")} FCFA
+                  </button>
+                )}
               </div>
             </div>
           )}
         </dialog>
       </main>
-      <footer className="site-footer">
-        <Link href="/" className="footer-brand">MONICA <span>RESTO</span></Link>
-        <p>Le goût du plaisir.</p>
-        <span className="footer-meta">© {new Date().getFullYear()} MONICA RESTO</span>
-      </footer>
+      <SiteFooter
+        name={restaurantSettings?.name}
+        slogan={restaurantSettings?.slogan}
+        address={restaurantSettings?.address}
+        phone={restaurantSettings?.phone}
+        openingHours={restaurantSettings?.opening_hours}
+        socialLinks={restaurantSettings?.social_links}
+      />
     </div>
   );
 }

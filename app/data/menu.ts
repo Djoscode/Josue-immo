@@ -9,6 +9,7 @@ export type MenuDish = {
   imageAlt?: string;
   available: boolean;
   popular?: boolean;
+  stockQuantity?: number | null;
 };
 
 export type MenuCategoryRow = {
@@ -26,6 +27,7 @@ export type MenuDishRow = {
   image_url: string | null;
   available: boolean;
   popular: boolean;
+  stock_quantity?: number | null;
 };
 
 export function mapMenuCategory(row: MenuCategoryRow): MenuCategory {
@@ -41,8 +43,9 @@ export function mapMenuDish(row: MenuDishRow): MenuDish {
     categoryId: row.category_id ?? "",
     image: row.image_url,
     imageAlt: row.name,
-    available: row.available,
+    available: row.available && (row.stock_quantity == null || row.stock_quantity > 0),
     popular: row.popular,
+    stockQuantity: row.stock_quantity,
   };
 }
 

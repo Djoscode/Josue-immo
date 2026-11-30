@@ -4,6 +4,8 @@ import { Menu } from "lucide-react";
 import { demoCategories, demoDishes, mapMenuCategory, mapMenuDish } from "@/app/data/menu";
 import RestaurantMark from "@/app/components/RestaurantMark";
 import HomepageSlider from "@/app/components/HomepageSlider";
+import SiteFooter from "@/app/components/SiteFooter";
+import CartLink from "@/app/components/CartLink";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 const popularDishes = ["10", "11", "3"]
@@ -20,8 +22,8 @@ async function loadHomepageData() {
 
   const [categoryResult, dishResult, settingsResult] = await Promise.all([
     supabase.from("categories").select("id,name,sort_order").order("sort_order"),
-    supabase.from("dishes").select("id,name,description,price,category_id,image_url,available,popular").order("sort_order"),
-    supabase.from("restaurant_settings").select("name,slogan,description,phone,address,opening_hours").eq("id", 1).maybeSingle(),
+    supabase.from("dishes").select("id,name,description,price,category_id,image_url,available,popular,stock_quantity").order("sort_order"),
+    supabase.from("restaurant_settings").select("name,slogan,description,phone,address,opening_hours,social_links").eq("id", 1).maybeSingle(),
   ]);
   const error = categoryResult.error ?? dishResult.error ?? settingsResult.error;
   if (error) {
@@ -29,9 +31,20 @@ async function loadHomepageData() {
     return { categories: [], dishes: [], settings: null, error: true, isDemo: false };
   }
 
+  const databaseDishes = (dishResult.data ?? []).map(mapMenuDish);
+  if (databaseDishes.length === 0) {
+    return {
+      categories: demoCategories,
+      dishes: demoDishes,
+      settings: settingsResult.data,
+      error: false,
+      isDemo: true,
+    };
+  }
+
   return {
     categories: (categoryResult.data ?? []).map(mapMenuCategory),
-    dishes: (dishResult.data ?? []).map(mapMenuDish),
+    dishes: databaseDishes,
     settings: settingsResult.data,
     error: false,
     isDemo: false,
@@ -62,8 +75,12 @@ export default async function Home() {
           <Link href="/#specialites">Spécialités</Link>
           <Link href="/#cuisine">Notre maison</Link>
           <Link href="/menu">Le menu</Link>
+          <Link href="/account">Mon compte</Link>
         </nav>
-        <Link href="/menu" className="primary-button header-cta">Découvrir le menu</Link>
+        <div className="topbar-actions">
+          <Link href="/menu" className="primary-button header-cta">Découvrir le menu</Link>
+          <CartLink />
+        </div>
         <details className="mobile-navigation">
           <summary aria-label="Ouvrir le menu de navigation"><Menu size={23} /></summary>
           <nav aria-label="Navigation mobile">
@@ -71,6 +88,7 @@ export default async function Home() {
             <Link href="/#specialites">Spécialités</Link>
             <Link href="/#cuisine">Notre maison</Link>
             <Link href="/menu">Le menu</Link>
+            <Link href="/account">Mon compte</Link>
           </nav>
         </details>
       </header>
@@ -108,7 +126,7 @@ export default async function Home() {
               <article className="dish-feature" key={dish.id}>
                 <Link href={dish.categoryId ? `/menu?category=${encodeURIComponent(dish.categoryId)}` : "/menu"} className="dish-feature-link" aria-label={`Découvrir ${dish.name}`}>
                   <div className="dish-feature-image">
-                    {dish.image && <Image src={dish.image} alt={dish.imageAlt ?? dish.name} fill sizes="(max-width: 700px) 100vw, (max-width: 1050px) 50vw, 33vw" />}
+                    {dish.image && <Image src={dish.image} alt={dish.imageAlt ?? dish.name} fill sizes="(max-width: 700px) 100vw, (max-width: 1050px) 50vw, 33vw" unoptimized={dish.image.startsWith("http")} />}
                   </div>
                   <div className="dish-feature-copy">
                     <div><p>{demoCategories.find((category) => category.id === dish.categoryId)?.name}</p><h3>{dish.name}</h3></div>
@@ -158,11 +176,14 @@ export default async function Home() {
         </section>
       </main>
 
-      <footer className="site-footer">
-        <Link href="/" className="footer-brand">{restaurantName}</Link>
-        <p>{restaurantSlogan}</p>
-        <span className="footer-meta">© {new Date().getFullYear()} {restaurantName}</span>
-      </footer>
+      <SiteFooter
+        name={restaurantName}
+        slogan={restaurantSlogan}
+        address={homepageData.settings?.address}
+        phone={homepageData.settings?.phone}
+        openingHours={homepageData.settings?.opening_hours}
+        socialLinks={homepageData.settings?.social_links}
+      />
     </div>
   );
 }

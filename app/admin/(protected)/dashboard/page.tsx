@@ -16,6 +16,7 @@ import {
 } from "@/app/data/menu";
 import RestaurantMark from "@/app/components/RestaurantMark";
 import SiteMediaManager from "./SiteMediaManager";
+import OrderSummary from "./OrderSummary";
 import { supabase } from "@/lib/supabase/client";
 
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
@@ -32,6 +33,7 @@ type DishDraft = {
   categoryId: string;
   available: boolean;
   popular: boolean;
+  stockQuantity: string;
 };
 
 type RestaurantSettingsDraft = {
@@ -41,6 +43,11 @@ type RestaurantSettingsDraft = {
   phone: string;
   address: string;
   openingHours: string;
+  instagram: string;
+  facebook: string;
+  whatsapp: string;
+  allowCashOnDelivery: boolean;
+  allowPayAtPickup: boolean;
 };
 
 const emptyDishDraft: DishDraft = {
@@ -50,6 +57,7 @@ const emptyDishDraft: DishDraft = {
   categoryId: "",
   available: true,
   popular: false,
+  stockQuantity: "",
 };
 
 function getDishDraft(dish: MenuDish): DishDraft {
@@ -60,6 +68,7 @@ function getDishDraft(dish: MenuDish): DishDraft {
     categoryId: dish.categoryId,
     available: dish.available,
     popular: Boolean(dish.popular),
+    stockQuantity: dish.stockQuantity == null ? "" : String(dish.stockQuantity),
   };
 }
 
@@ -69,6 +78,21 @@ function getStoragePath(imageUrl: string | null) {
   const prefix = `${projectUrl}/storage/v1/object/public/dish-images/`;
   if (!imageUrl.startsWith(prefix)) return null;
   return decodeURIComponent(imageUrl.slice(prefix.length).split("?")[0]);
+}
+
+function getSocialLink(value: unknown, key: string) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return "";
+  const link = Reflect.get(value, key);
+  return typeof link === "string" ? link : "";
+}
+
+function isSecureSocialUrl(value: string) {
+  if (!value) return true;
+  try {
+    return new URL(value).protocol === "https:";
+  } catch {
+    return false;
+  }
 }
 
 export default function AdminDashboardPage() {
@@ -91,6 +115,11 @@ export default function AdminDashboardPage() {
     phone: "",
     address: "",
     openingHours: "",
+    instagram: "",
+    facebook: "",
+    whatsapp: "",
+    allowCashOnDelivery: true,
+    allowPayAtPickup: true,
   });
   const [adminActionStatus, setAdminActionStatus] = useState<{ message: string; error: boolean } | null>(null);
   const [photoFiles, setPhotoFiles] = useState<Record<string, File>>({});
@@ -124,8 +153,8 @@ export default function AdminDashboardPage() {
     setIsAdmin(true);
     const [categoryResult, dishResult, settingsResult] = await Promise.all([
       supabase.from("categories").select("id,name,sort_order").order("sort_order"),
-      supabase.from("dishes").select("id,name,description,price,category_id,image_url,available,popular").order("sort_order"),
-      supabase.from("restaurant_settings").select("name,slogan,description,phone,address,opening_hours").eq("id", 1).maybeSingle(),
+      supabase.from("dishes").select("id,name,description,price,category_id,image_url,available,popular,stock_quantity").order("sort_order"),
+      supabase.from("restaurant_settings").select("name,slogan,description,phone,address,opening_hours,social_links,allow_cash_on_delivery,allow_pay_at_pickup").eq("id", 1).maybeSingle(),
     ]);
     const loadError = categoryResult.error ?? dishResult.error ?? settingsResult.error;
     if (loadError) {
@@ -143,6 +172,11 @@ export default function AdminDashboardPage() {
       phone: settingsResult.data?.phone ?? "",
       address: settingsResult.data?.address ?? "",
       openingHours: settingsResult.data?.opening_hours ?? "",
+      instagram: getSocialLink(settingsResult.data?.social_links, "instagram"),
+      facebook: getSocialLink(settingsResult.data?.social_links, "facebook"),
+      whatsapp: getSocialLink(settingsResult.data?.social_links, "whatsapp"),
+      allowCashOnDelivery: settingsResult.data?.allow_cash_on_delivery ?? true,
+      allowPayAtPickup: settingsResult.data?.allow_pay_at_pickup ?? true,
     });
     setDatabaseMenuReady(true);
     setLoading(false);
@@ -239,8 +273,9 @@ export default function AdminDashboardPage() {
     event.preventDefault();
     if (!supabase || !isAdmin || !databaseMenuReady) return;
     const price = Number(newDishDraft.price);
-    if (newDishDraft.name.trim().length < 2 || !Number.isSafeInteger(price) || price < 0) {
-      setAdminActionStatus({ message: "Vérifiez le nom du plat et son prix en FCFA.", error: true });
+    const stockQuantity = newDishDraft.stockQuantity.trim() ? Number(newDishDraft.stockQuantity) : null;
+    if (newDishDraft.name.trim().length < 2 || !Number.isSafeInteger(price) || price < 0 || (stockQuantity !== null && (!Number.isSafeInteger(stockQuantity) || stockQuantity < 0))) {
+      setAdminActionStatus({ message: "Vérifiez le nom, le prix en FCFA et le stock disponible.", error: true });
       return;
     }
     const { data: lastDish, error: orderError } = await supabase
@@ -262,9 +297,10 @@ export default function AdminDashboardPage() {
         category_id: newDishDraft.categoryId || null,
         available: newDishDraft.available,
         popular: newDishDraft.popular,
+        stock_quantity: stockQuantity,
         sort_order: (lastDish?.sort_order ?? 0) + 10,
       })
-      .select("id,name,description,price,category_id,image_url,available,popular")
+      .select("id,name,description,price,category_id,image_url,available,popular,stock_quantity")
       .single();
     if (error) {
       setAdminActionStatus({ message: `Création impossible : ${error.message}`, error: true });
@@ -279,8 +315,9 @@ export default function AdminDashboardPage() {
     if (!supabase || !isAdmin || !databaseMenuReady) return;
     const draft = dishDrafts[dish.id] ?? getDishDraft(dish);
     const price = Number(draft.price);
-    if (draft.name.trim().length < 2 || !Number.isSafeInteger(price) || price < 0) {
-      setAdminActionStatus({ message: "Vérifiez le nom du plat et son prix en FCFA.", error: true });
+    const stockQuantity = draft.stockQuantity.trim() ? Number(draft.stockQuantity) : null;
+    if (draft.name.trim().length < 2 || !Number.isSafeInteger(price) || price < 0 || (stockQuantity !== null && (!Number.isSafeInteger(stockQuantity) || stockQuantity < 0))) {
+      setAdminActionStatus({ message: "Vérifiez le nom, le prix en FCFA et le stock disponible.", error: true });
       return;
     }
     const updates = {
@@ -290,12 +327,13 @@ export default function AdminDashboardPage() {
       category_id: draft.categoryId || null,
       available: draft.available,
       popular: draft.popular,
+      stock_quantity: stockQuantity,
     };
     const { data, error } = await supabase
       .from("dishes")
       .update(updates)
       .eq("id", dish.id)
-      .select("id,name,description,price,category_id,image_url,available,popular")
+      .select("id,name,description,price,category_id,image_url,available,popular,stock_quantity")
       .single();
     if (error) {
       setAdminActionStatus({ message: `Modification impossible : ${error.message}`, error: true });
@@ -341,6 +379,16 @@ export default function AdminDashboardPage() {
       setAdminActionStatus({ message: "Le nom du restaurant doit contenir au moins deux caractères.", error: true });
       return;
     }
+    const socialLinks = {
+      instagram: settingsDraft.instagram.trim(),
+      facebook: settingsDraft.facebook.trim(),
+      whatsapp: settingsDraft.whatsapp.trim(),
+    };
+    const invalidSocialLink = Object.entries(socialLinks).find(([, value]) => !isSecureSocialUrl(value));
+    if (invalidSocialLink) {
+      setAdminActionStatus({ message: "Les liens des réseaux sociaux doivent être des adresses HTTPS valides.", error: true });
+      return;
+    }
     const { error } = await supabase
       .from("restaurant_settings")
       .update({
@@ -350,6 +398,9 @@ export default function AdminDashboardPage() {
         phone: settingsDraft.phone.trim() || null,
         address: settingsDraft.address.trim() || null,
         opening_hours: settingsDraft.openingHours.trim() || null,
+        social_links: socialLinks,
+        allow_cash_on_delivery: settingsDraft.allowCashOnDelivery,
+        allow_pay_at_pickup: settingsDraft.allowPayAtPickup,
       })
       .eq("id", 1);
     if (error) {
@@ -357,7 +408,7 @@ export default function AdminDashboardPage() {
       return;
     }
     setSettingsDraft((current) => ({ ...current, name }));
-    setAdminActionStatus({ message: "Informations du restaurant enregistrées.", error: false });
+    setAdminActionStatus({ message: "Informations du restaurant et du pied de page enregistrées.", error: false });
   }
 
   async function signOut() {
@@ -503,6 +554,11 @@ export default function AdminDashboardPage() {
           <Link className="active" href="/admin/dashboard"><LayoutDashboard size={18} /> Tableau de bord</Link>
           <Link href="/admin/dashboard#plats"><UtensilsCrossed size={18} /> Plats</Link>
           <Link href="/admin/dashboard#categories"><Tags size={18} /> Catégories</Link>
+          <Link href="/admin/orders"><UtensilsCrossed size={18} /> Commandes</Link>
+          <Link href="/admin/kitchen"><UtensilsCrossed size={18} /> Cuisine</Link>
+          <Link href="/admin/delivery"><Settings size={18} /> Zones de livraison</Link>
+          <Link href="/admin/addons"><Settings size={18} /> Suppléments</Link>
+          <Link href="/admin/promotions"><Settings size={18} /> Promotions</Link>
           <Link href="/admin/qr-codes"><Boxes size={18} /> QR codes</Link>
           <Link href="/admin/dashboard#parametres"><Settings size={18} /> Paramètres du restaurant</Link>
           <Link href="/admin/dashboard#medias"><Settings size={18} /> Logo et photos</Link>
@@ -528,6 +584,7 @@ export default function AdminDashboardPage() {
           <article><span><small>Disponibles</small><strong>{available}</strong></span></article>
           <article><span><small>Indisponibles</small><strong>{dishes.length - available}</strong></span></article>
         </section>
+        <OrderSummary />
 
         {adminActionStatus && (
           <p className={`admin-action-status ${adminActionStatus.error ? "error" : ""}`} role={adminActionStatus.error ? "alert" : "status"}>
@@ -590,6 +647,10 @@ export default function AdminDashboardPage() {
                 {categories.map((category) => <option value={category.id} key={category.id}>{category.name}</option>)}
               </select>
             </label>
+            <label className="admin-field">
+              Stock disponible (vide = illimité)
+              <input type="number" min={0} step={1} value={newDishDraft.stockQuantity} onChange={(event) => setNewDishDraft((current) => ({ ...current, stockQuantity: event.target.value }))} disabled={!isAdmin || !databaseMenuReady} />
+            </label>
             <label className="admin-checkbox"><input type="checkbox" checked={newDishDraft.available} onChange={(event) => setNewDishDraft((current) => ({ ...current, available: event.target.checked }))} disabled={!isAdmin || !databaseMenuReady} /> Disponible</label>
             <label className="admin-checkbox"><input type="checkbox" checked={newDishDraft.popular} onChange={(event) => setNewDishDraft((current) => ({ ...current, popular: event.target.checked }))} disabled={!isAdmin || !databaseMenuReady} /> Mettre en avant</label>
             <button type="submit" className="photo-action primary" disabled={!isAdmin || !databaseMenuReady}>Ajouter au menu</button>
@@ -622,6 +683,10 @@ export default function AdminDashboardPage() {
                         {categories.map((category) => <option value={category.id} key={category.id}>{category.name}</option>)}
                       </select>
                     </label>
+                    <label className="admin-field">
+                      Stock disponible (vide = illimité)
+                      <input type="number" min={0} step={1} value={draft.stockQuantity} onChange={(event) => updateDishDraft(dish, { stockQuantity: event.target.value })} disabled={!isAdmin || !databaseMenuReady} />
+                    </label>
                     <label className="admin-checkbox"><input type="checkbox" checked={draft.available} onChange={(event) => updateDishDraft(dish, { available: event.target.checked })} disabled={!isAdmin || !databaseMenuReady} /> Disponible</label>
                     <label className="admin-checkbox"><input type="checkbox" checked={draft.popular} onChange={(event) => updateDishDraft(dish, { popular: event.target.checked })} disabled={!isAdmin || !databaseMenuReady} /> Mettre en avant</label>
                     <div className="photo-actions">
@@ -639,13 +704,22 @@ export default function AdminDashboardPage() {
           <div className="admin-section-heading">
             <div><p>Informations publiques</p><h2>Paramètres du restaurant</h2></div>
           </div>
+          <p>Les champs ci-dessous servent à personnaliser les informations et les liens affichés dans le pied de page du site.</p>
           <form className="admin-data-form" onSubmit={(event) => void saveRestaurantSettings(event)}>
             <label className="admin-field">Nom du restaurant<input value={settingsDraft.name} onChange={(event) => setSettingsDraft((current) => ({ ...current, name: event.target.value }))} maxLength={120} required disabled={!isAdmin || !databaseMenuReady} /></label>
             <label className="admin-field">Slogan<input value={settingsDraft.slogan} onChange={(event) => setSettingsDraft((current) => ({ ...current, slogan: event.target.value }))} maxLength={160} disabled={!isAdmin || !databaseMenuReady} /></label>
             <label className="admin-field">Description<textarea value={settingsDraft.description} onChange={(event) => setSettingsDraft((current) => ({ ...current, description: event.target.value }))} disabled={!isAdmin || !databaseMenuReady} /></label>
+            <p className="admin-form-section-label">Coordonnées affichées dans le pied de page</p>
             <label className="admin-field">Téléphone<input type="tel" value={settingsDraft.phone} onChange={(event) => setSettingsDraft((current) => ({ ...current, phone: event.target.value }))} maxLength={40} disabled={!isAdmin || !databaseMenuReady} /></label>
             <label className="admin-field">Adresse<input value={settingsDraft.address} onChange={(event) => setSettingsDraft((current) => ({ ...current, address: event.target.value }))} maxLength={240} disabled={!isAdmin || !databaseMenuReady} /></label>
             <label className="admin-field">Horaires<textarea value={settingsDraft.openingHours} onChange={(event) => setSettingsDraft((current) => ({ ...current, openingHours: event.target.value }))} disabled={!isAdmin || !databaseMenuReady} /></label>
+            <p className="admin-form-section-label">Réseaux sociaux du pied de page (liens HTTPS)</p>
+            <label className="admin-field">Instagram<input type="url" value={settingsDraft.instagram} onChange={(event) => setSettingsDraft((current) => ({ ...current, instagram: event.target.value }))} maxLength={300} placeholder="https://instagram.com/..." disabled={!isAdmin || !databaseMenuReady} /></label>
+            <label className="admin-field">Facebook<input type="url" value={settingsDraft.facebook} onChange={(event) => setSettingsDraft((current) => ({ ...current, facebook: event.target.value }))} maxLength={300} placeholder="https://facebook.com/..." disabled={!isAdmin || !databaseMenuReady} /></label>
+            <label className="admin-field">WhatsApp<input type="url" value={settingsDraft.whatsapp} onChange={(event) => setSettingsDraft((current) => ({ ...current, whatsapp: event.target.value }))} maxLength={300} placeholder="https://wa.me/..." disabled={!isAdmin || !databaseMenuReady} /></label>
+            <p className="admin-form-section-label">Modes de paiement hors ligne</p>
+            <label className="admin-checkbox"><input type="checkbox" checked={settingsDraft.allowCashOnDelivery} onChange={(event) => setSettingsDraft((current) => ({ ...current, allowCashOnDelivery: event.target.checked }))} disabled={!isAdmin || !databaseMenuReady} /> Autoriser le paiement à la livraison</label>
+            <label className="admin-checkbox"><input type="checkbox" checked={settingsDraft.allowPayAtPickup} onChange={(event) => setSettingsDraft((current) => ({ ...current, allowPayAtPickup: event.target.checked }))} disabled={!isAdmin || !databaseMenuReady} /> Autoriser le paiement au retrait</label>
             <button type="submit" className="photo-action primary" disabled={!isAdmin || !databaseMenuReady}>Enregistrer les informations</button>
           </form>
         </section>
