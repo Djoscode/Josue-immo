@@ -41,17 +41,18 @@ function AdminLoginForm() {
       <section className="admin-login">
         <Link href="/" className="admin-login-brand">MONICA RESTO</Link>
         <p>ESPACE DE GESTION</p>
-        <h1>Connexion administrateur</h1>
+        <h1 id="admin-login-title">Connexion administrateur</h1>
         {!supabaseConfigured && (
           <div className="admin-notice" role="status">
             Supabase n’est pas configuré. Ajoutez l’URL et la clé publique du projet dans l’environnement, puis redémarrez le site.
           </div>
         )}
-        <form onSubmit={submit}>
+        <form onSubmit={submit} aria-labelledby="admin-login-title">
           <label htmlFor="admin-email">Adresse e-mail</label>
           <input id="admin-email" type="email" autoComplete="username" required value={email} onChange={(event) => setEmail(event.target.value)} />
           <label htmlFor="admin-password">Mot de passe</label>
           <input id="admin-password" type="password" autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} />
+          <Link href="/admin/forgot-password" className="admin-login-forgot">Mot de passe oublié ?</Link>
           {errorMessage && <p className="admin-form-error" role="alert">{errorMessage}</p>}
           <button type="submit" className="primary-button" disabled={submitting || !supabaseConfigured}>
             {submitting ? "Connexion..." : "Se connecter"}

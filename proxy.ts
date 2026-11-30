@@ -23,8 +23,12 @@ export async function proxy(request: NextRequest) {
   const { data: { user }, error } = await supabase.auth.getUser();
   if (error) console.error("Supabase session check failed:", error.message);
 
-  const isLoginPage = request.nextUrl.pathname === "/admin/login";
-  if (!user && !isLoginPage) {
+  const isPublicAuthPage = [
+    "/admin/login",
+    "/admin/forgot-password",
+    "/admin/reset-password",
+  ].includes(request.nextUrl.pathname);
+  if (!user && !isPublicAuthPage) {
     const loginUrl = request.nextUrl.clone();
     loginUrl.pathname = "/admin/login";
     loginUrl.searchParams.set("next", request.nextUrl.pathname);
